@@ -1,0 +1,6 @@
+{
+  "name": "Smart School Management System (SSMS)",
+  "description": "Sistem informasi manajemen administrasi sekolah terpadu: data induk siswa, QR kartu pelajar, mutasi, inventaris, perpustakaan, wali kelas, keuangan BKU, kesiswaan, kurikulum, perencanaan RKAS, persuratan, rapor, GTK, dan hak akses berbasis peran.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

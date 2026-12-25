@@ -1,0 +1,463 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'yaldinhamini7@gmail.com';
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(userDocPath());
+    }
+
+    function userRole() {
+      return hasUserDoc() ? get(userDocPath()).data.role : 'pending';
+    }
+
+    function userStatus() {
+      return hasUserDoc() ? get(userDocPath()).data.status : 'inactive';
+    }
+
+    function userClassId() {
+      return hasUserDoc() && 'assignedClassId' in get(userDocPath()).data
+        ? get(userDocPath()).data.assignedClassId
+        : '';
+    }
+
+    function isActiveStaff() {
+      return isBootstrapAdmin() || (isVerified() && hasUserDoc() && userStatus() == 'active' && userRole() != 'pending');
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isActiveStaff() && userRole() in ['kepala_sekolah', 'operator']);
+    }
+
+    function hasRole(allowed) {
+      return isBootstrapAdmin() || (isActiveStaff() && userRole() in allowed);
+    }
+
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || isStr(data[key], maxLen);
+    }
+
+    function isOptNum(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidSchoolProfile(data) {
+      return data.keys().hasAll(['name', 'npsn', 'academicYear', 'semester'])
+        && isStr(data.name, 160) && data.name.size() >= 2
+        && isStr(data.npsn, 32)
+        && isStr(data.academicYear, 32)
+        && data.semester in ['Ganjil', 'Genap']
+        && isOptStr(data, 'nss', 32)
+        && isOptStr(data, 'address', 300)
+        && isOptStr(data, 'village', 100)
+        && isOptStr(data, 'district', 100)
+        && isOptStr(data, 'regency', 100)
+        && isOptStr(data, 'province', 100)
+        && isOptStr(data, 'postalCode', 12)
+        && isOptStr(data, 'email', 120)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'principalName', 120)
+        && isOptStr(data, 'principalNip', 40)
+        && isOptStr(data, 'logoUrl', 150000)
+        && isOptStr(data, 'vision', 1000)
+        && isOptStr(data, 'mission', 3000)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'assignedClassId', 'nip', 'status', 'photoUrl', 'createdAt', 'updatedAt'])
+        && isStr(data.uid, 128) && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && isStr(data.email, 160)
+        && isStr(data.displayName, 120)
+        && data.role in ['kepala_sekolah', 'operator', 'tata_usaha', 'bendahara', 'waka_kurikulum', 'waka_kesiswaan', 'wali_kelas', 'guru', 'perpustakaan', 'inventaris', 'pending']
+        && data.status in ['active', 'inactive']
+        && isOptStr(data, 'assignedClassId', 128)
+        && isOptStr(data, 'nip', 40)
+        && isOptStr(data, 'photoUrl', 120000)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'assignedClassId', 'nip', 'createdBy', 'createdAt'])
+        && isStr(data.email, 160)
+        && isStr(data.displayName, 120)
+        && data.role in ['kepala_sekolah', 'operator', 'tata_usaha', 'bendahara', 'waka_kurikulum', 'waka_kesiswaan', 'wali_kelas', 'guru', 'perpustakaan', 'inventaris']
+        && isOptStr(data, 'assignedClassId', 128)
+        && isOptStr(data, 'nip', 40)
+        && isOptStr(data, 'createdBy', 128)
+        && isOptStr(data, 'createdAt', 40);
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['nis', 'fullName', 'gender', 'classId', 'status', 'qrCodeValue'])
+        && isStr(data.nis, 40) && data.nis.size() >= 1
+        && isStr(data.fullName, 160) && data.fullName.size() >= 2
+        && data.gender in ['L', 'P']
+        && isStr(data.classId, 128)
+        && data.status in ['aktif', 'baru', 'pindah_masuk', 'pindah_keluar', 'lulus', 'nonaktif']
+        && isStr(data.qrCodeValue, 160)
+        && isOptStr(data, 'nisn', 40)
+        && isOptStr(data, 'nik', 40)
+        && isOptStr(data, 'birthPlace', 80)
+        && isOptStr(data, 'birthDate', 20)
+        && isOptStr(data, 'religion', 40)
+        && isOptStr(data, 'address', 300)
+        && isOptStr(data, 'fatherName', 120)
+        && isOptStr(data, 'motherName', 120)
+        && isOptStr(data, 'parentPhone', 40)
+        && isOptStr(data, 'originSchool', 140)
+        && isOptStr(data, 'entryYear', 12)
+        && isOptStr(data, 'className', 60)
+        && isOptStr(data, 'photoUrl', 120000)
+        && isOptStr(data, 'createdBy', 128)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['txNumber', 'date', 'type', 'ledger', 'amount', 'status', 'locked'])
+        && isStr(data.txNumber, 60)
+        && isStr(data.date, 20)
+        && data.type in ['masuk', 'keluar']
+        && data.ledger in ['bku', 'kas', 'bank', 'pajak']
+        && data.amount is number && data.amount >= 0
+        && data.status in ['draft', 'verified']
+        && data.locked is bool
+        && isOptStr(data, 'receiptNumber', 60)
+        && isOptStr(data, 'accountCode', 60)
+        && isOptStr(data, 'fundingSource', 80)
+        && isOptStr(data, 'category', 100)
+        && isOptStr(data, 'description', 400)
+        && isOptNum(data, 'taxAmount')
+        && isOptStr(data, 'proofName', 160)
+        && isOptStr(data, 'proofUrl', 120000)
+        && isOptStr(data, 'sourceImport', 120)
+        && isOptStr(data, 'createdBy', 128)
+        && isOptStr(data, 'verifiedBy', 128)
+        && isOptStr(data, 'verifiedAt', 40)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidGenericRecord(data) {
+      return data is map && data.size() <= 40;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['userId', 'module', 'action', 'summary'])
+        && data.userId == request.auth.uid
+        && isStr(data.module, 60)
+        && isStr(data.action, 60)
+        && isStr(data.summary, 400)
+        && isOptStr(data, 'userEmail', 160)
+        && isOptStr(data, 'userName', 120)
+        && isOptStr(data, 'userRole', 40)
+        && isOptStr(data, 'createdAt', 40);
+    }
+
+    // --- 1. School Config ---
+    match /school_config/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(docId) && isValidSchoolProfile(incoming()) && isAdmin();
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // --- 2. Users (RBAC & PII Protection) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
+      allow list: if isAdmin() || hasRole(['kepala_sekolah', 'operator', 'tata_usaha', 'waka_kurikulum']);
+      allow create: if isValidId(userId) && isVerified() && isValidUserAccount(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId && incoming().uid == request.auth.uid && incoming().email == request.auth.token.email && (
+          isBootstrapAdmin() ||
+          (incoming().role == 'pending' && incoming().status == 'inactive') ||
+          (exists(/databases/$(database)/documents/staff_invites/$(request.auth.token.email))
+            && incoming().role == get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email)).data.role
+            && incoming().status == 'active')
+        ))
+      );
+      allow update: if isValidId(userId) && isVerified() && isValidUserAccount(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId
+          && incoming().role == existing().role
+          && incoming().status == existing().status
+          && incoming().assignedClassId == existing().assignedClassId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nip', 'photoUrl', 'updatedAt']))
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- 3. Staff Invites ---
+    match /staff_invites/{inviteId} {
+      allow get: if isSignedIn() && (isAdmin() || inviteId == request.auth.token.email);
+      allow list: if isAdmin();
+      allow create, update: if isVerified() && isValidStaffInvite(incoming()) && isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // --- 4. Classes ---
+    match /classes/{classId} {
+      allow get: if isValidId(classId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(classId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'tata_usaha', 'waka_kurikulum']);
+      allow delete: if isValidId(classId) && isAdmin();
+    }
+
+    // --- 5. Students (Master Database) ---
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(studentId) && isValidStudent(incoming()) && hasRole(['kepala_sekolah', 'operator', 'tata_usaha', 'waka_kesiswaan']);
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // --- 6. Student History ---
+    match /student_history/{historyId} {
+      allow get: if isValidId(historyId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(historyId) && isValidGenericRecord(incoming()) && isActiveStaff();
+      allow update, delete: if isValidId(historyId) && isAdmin();
+    }
+
+    // --- 7. Mutations ---
+    match /mutations/{mutationId} {
+      allow get: if isValidId(mutationId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(mutationId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'tata_usaha']);
+      allow delete: if isValidId(mutationId) && isAdmin();
+    }
+
+    // --- 8. QR Scans ---
+    match /qr_scans/{scanId} {
+      allow get: if isValidId(scanId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(scanId) && isValidGenericRecord(incoming()) && isActiveStaff();
+      allow update, delete: if isValidId(scanId) && isAdmin();
+    }
+
+    // --- 9. Attendance (Wali Kelas isolated to own class) ---
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(attendanceId) && isValidGenericRecord(incoming()) && (
+        hasRole(['kepala_sekolah', 'operator', 'tata_usaha', 'waka_kesiswaan', 'guru']) ||
+        (hasRole(['wali_kelas']) && incoming().classId == userClassId())
+      );
+      allow update: if isValidId(attendanceId) && isValidGenericRecord(incoming()) && (
+        hasRole(['kepala_sekolah', 'operator', 'tata_usaha', 'waka_kesiswaan']) ||
+        (hasRole(['wali_kelas']) && existing().classId == userClassId() && incoming().classId == userClassId())
+      );
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    // --- 10. Assets / Inventory ---
+    match /assets/{assetId} {
+      allow get: if isValidId(assetId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(assetId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'inventaris', 'tata_usaha']);
+      allow delete: if isValidId(assetId) && isAdmin();
+    }
+
+    // --- 11. Asset Logs ---
+    match /asset_logs/{logId} {
+      allow get: if isValidId(logId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(logId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'inventaris']);
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // --- 12. Library Books ---
+    match /books/{bookId} {
+      allow get: if isValidId(bookId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(bookId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'perpustakaan']);
+      allow delete: if isValidId(bookId) && isAdmin();
+    }
+
+    // --- 13. Library Loans ---
+    match /library_loans/{loanId} {
+      allow get: if isValidId(loanId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(loanId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'perpustakaan']);
+      allow delete: if isValidId(loanId) && isAdmin();
+    }
+
+    // --- 14. Transactions (Terminal State Locking on Verified) ---
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(txId) && isValidTransaction(incoming()) && hasRole(['kepala_sekolah', 'operator', 'bendahara']);
+      allow update: if isValidId(txId) && isValidTransaction(incoming()) && (
+        isAdmin() ||
+        (hasRole(['bendahara']) && existing().locked == false)
+      );
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    // --- 15. Budgets (RKAS) ---
+    match /budgets/{budgetId} {
+      allow get: if isValidId(budgetId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(budgetId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'bendahara']);
+      allow delete: if isValidId(budgetId) && isAdmin();
+    }
+
+    // --- 16. Student Affairs (Kesiswaan) ---
+    match /student_affairs/{recordId} {
+      allow get: if isValidId(recordId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(recordId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'waka_kesiswaan', 'wali_kelas']);
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // --- 17. GTK ---
+    match /gtk/{gtkId} {
+      allow get: if isValidId(gtkId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(gtkId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'tata_usaha', 'waka_kurikulum']);
+      allow delete: if isValidId(gtkId) && isAdmin();
+    }
+
+    // --- 18. GTK Attendance ---
+    match /gtk_attendance/{attId} {
+      allow get: if isValidId(attId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(attId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'tata_usaha', 'waka_kurikulum']);
+      allow delete: if isValidId(attId) && isAdmin();
+    }
+
+    // --- 19. Subjects ---
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(subjectId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'waka_kurikulum']);
+      allow delete: if isValidId(subjectId) && isAdmin();
+    }
+
+    // --- 20. Schedules ---
+    match /schedules/{scheduleId} {
+      allow get: if isValidId(scheduleId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(scheduleId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'waka_kurikulum']);
+      allow delete: if isValidId(scheduleId) && isAdmin();
+    }
+
+    // --- 21. Curriculum Docs ---
+    match /curriculum_docs/{docId} {
+      allow get: if isValidId(docId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(docId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'waka_kurikulum', 'guru', 'wali_kelas']);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // --- 22. Grades & Report Cards (Wali Kelas isolated to own class) ---
+    match /grades/{gradeId} {
+      allow get: if isValidId(gradeId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(gradeId) && isValidGenericRecord(incoming()) && (
+        hasRole(['kepala_sekolah', 'operator', 'waka_kurikulum', 'guru']) ||
+        (hasRole(['wali_kelas']) && incoming().classId == userClassId())
+      );
+      allow update: if isValidId(gradeId) && isValidGenericRecord(incoming()) && (
+        hasRole(['kepala_sekolah', 'operator', 'waka_kurikulum', 'guru']) ||
+        (hasRole(['wali_kelas']) && existing().classId == userClassId() && incoming().classId == userClassId())
+      );
+      allow delete: if isValidId(gradeId) && isAdmin();
+    }
+
+    // --- 23. Planning (EDS, SWOT, RKJM, RKT, RKAS) ---
+    match /planning/{planId} {
+      allow get: if isValidId(planId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(planId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'bendahara', 'waka_kurikulum', 'waka_kesiswaan']);
+      allow delete: if isValidId(planId) && isAdmin();
+    }
+
+    // --- 24. Letters (Tata Usaha) ---
+    match /letters/{letterId} {
+      allow get: if isValidId(letterId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(letterId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'tata_usaha']);
+      allow delete: if isValidId(letterId) && isAdmin();
+    }
+
+    // --- 25. Audit Logs (Append-only for active staff) ---
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(logId) && isValidAuditLog(incoming()) && isActiveStaff();
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // --- 26. Calendar Events ---
+    match /calendar_events/{eventId} {
+      allow get: if isValidId(eventId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(eventId) && isValidGenericRecord(incoming()) && hasRole(['kepala_sekolah', 'operator', 'tata_usaha', 'waka_kurikulum', 'waka_kesiswaan']);
+      allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    // --- 27. Homeroom Notes (Wali Kelas isolated to own class) ---
+    match /homeroom_notes/{noteId} {
+      allow get: if isValidId(noteId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(noteId) && isValidGenericRecord(incoming()) && (
+        hasRole(['kepala_sekolah', 'operator', 'waka_kesiswaan']) ||
+        (hasRole(['wali_kelas']) && incoming().classId == userClassId())
+      );
+      allow update: if isValidId(noteId) && isValidGenericRecord(incoming()) && (
+        hasRole(['kepala_sekolah', 'operator', 'waka_kesiswaan']) ||
+        (hasRole(['wali_kelas']) && existing().classId == userClassId() && incoming().classId == userClassId())
+      );
+      allow delete: if isValidId(noteId) && isAdmin();
+    }
+  }
+}
